@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>準地轉位渦反演 QG PV Inversion</title>
+<style>
+:root{--bg:#0c1410;--card:#15241c;--card2:#101d16;--ink:#e7f2ea;--mut:#a7bfae;--acc:#aed581;--acc2:#ffb74d;--line:#2a4534}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:linear-gradient(180deg,#081009,var(--bg));color:var(--ink);line-height:1.55}
+header{padding:22px 16px 6px;max-width:1120px;margin:auto}
+h1{font-size:1.55rem;margin:.1em 0}.sub{color:var(--mut);margin:.2em 0 1em}
+main{max-width:1120px;margin:auto;padding:8px 14px 30px;display:grid;gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:1.05rem;margin:.1em 0 .6em;color:var(--acc)}
+.grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:900px){.grid{grid-template-columns:320px 1fr}}
+label.ctl{display:block;margin:.6em 0;font-size:.92rem}
+label.ctl span{display:flex;justify-content:space-between;color:var(--mut)}
+label.ctl b{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:.7em 0}
+button{background:#1e3628;color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 12px;cursor:pointer;font-size:.9rem}
+button:hover{background:#294a36}button.on{background:var(--acc);color:#16280c;font-weight:700}
+canvas{width:100%;height:auto;background:var(--card2);border:1px solid var(--line);border-radius:10px;touch-action:none;cursor:crosshair}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:9px;margin-top:12px}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 11px}
+.stat .k{color:var(--mut);font-size:.78rem}.stat .v{font-size:1.1rem;font-weight:700;font-variant-numeric:tabular-nums}
+.stat .u{color:var(--mut);font-size:.75rem;font-weight:400}
+.note{color:var(--mut);font-size:.88rem}.warn{color:var(--acc2)}
+.eq{font-family:Georgia,serif;background:var(--card2);border-radius:9px;padding:9px 12px;overflow-x:auto;white-space:nowrap}
+footer{max-width:1120px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.85rem}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:.84rem;color:var(--mut);margin-top:6px;align-items:center}
+.cbar{flex:1;min-width:140px;height:12px;border-radius:4px;background:linear-gradient(90deg,#2166ac,#f7f7f7,#b2182b)}
+</style>
+</head>
+<body>
+<header>
+<h1>🌀 準地轉位渦反演 <span style="color:var(--mut);font-size:.95rem">QG PV Inversion</span></h1>
+<p class="sub">在 x–z 剖面上塗抹位渦（PV）異常或邊界位溫異常，以共軛梯度法求解橢圓型反演方程，即時得到平衡風場與溫度場——體會「可反演性原理」與穿透深度 fL/N。</p>
+</header>
+<main>
+<div class="grid">
+<section class="card">
+<h2>塗抹工具</h2>
+<div class="btns" id="tools">
+<button data-tool="pv+" class="on">＋PV 異常</button>
+<button data-tool="pv-">−PV 異常</button>
+<button data-tool="thb+">地面暖 θ＋</button>
+<button data-tool="thb-">地面冷 θ−</button>
+<button data-tool="tht+">頂部暖 θ＋</button>
+<button data-tool="tht-">頂部冷 θ−</button>
+<button data-tool="erase">🧽 橡皮擦</button>
+</div>
+<label class="ctl"><span>筆刷半徑 <b id="v-brush"></b></span>
+<input id="in-brush" type="range" min="2" max="18" step="1" value="7"></label>
+<label class="ctl"><span>塗抹強度 <b id="v-strength"></b></span>
+<input id="in-strength" type="range" min="0.2" max="3" step="0.1" value="1"></label>
+<h2 style="margin-top:14px">預設情境</h2>
+<div class="btns">
+<button id="preset-upper" class="on">高層正 PV</button>
+<button id="preset-surface">地面暖異常</button>
+<button id="preset-dipole">上下雙極</button>
+<button id="preset-front">鋒面 PV 帶</button>
+<button id="preset-clear">清除全部</button>
+</div>
+<h2 style="margin-top:14px">動力參數與邊界條件</h2>
+<label class="ctl"><span>緯度（決定 f₀） <b id="v-lat"></b></span>
+<input id="in-lat" type="range" min="15" max="75" step="1" value="45"></label>
+<label class="ctl"><span>浮力頻率 N <b id="v-N"></b></span>
+<input id="in-N" type="range" min="0.005" max="0.02" step="0.001" value="0.01"></label>
+<div class="btns">
+<button id="bc-neumann" class="on">邊界 θ（Neumann）</button>
+<button id="bc-dirichlet">ψ = 0（Dirichlet）</button>
+</div>
+<p class="note"><span class="warn">教學準地轉近似</span>：常數 f₀、N，忽略 β 效應與濕過程；x 方向週期、z 方向邊界如上。PV 以 10⁻⁵ s⁻¹ 為教學單位（準地轉 PV 異常），非 Ertel PV 的 PVU。</p>
+</section>
+<section class="card">
+<h2>剖面場（x：0–4000 km，z：0–12 km；直接在圖上塗抹）</h2>
+<div class="btns" id="fields">
+<button data-field="pv">PV 異常</button>
+<button data-field="psi" class="on">流函數 ψ</button>
+<button data-field="v">平衡風 v</button>
+<button data-field="theta">位溫異常 θ′</button>
+</div>
+<canvas id="cv" width="760" height="440"></canvas>
+<div class="legend"><span id="cbar-min"></span><div class="cbar"></div><span id="cbar-max"></span>
+<span id="cbar-label"></span></div>
+<div class="stats" id="stats"></div>
+<p class="note" id="solver-note"></p>
+</section>
+</div>
+<section class="card">
+<h2>反演方程</h2>
+<p class="eq">q′ = ∂²ψ/∂x² + (f₀²/N²) ∂²ψ/∂z²　（橢圓型 Poisson 類方程，共軛梯度迭代求解）</p>
+<p class="eq">平衡風 v = ∂ψ/∂x，　位溫異常 θ′ = (f₀θ₀/g) ∂ψ/∂z，　邊界：∂ψ/∂z|邊界 = g θ′<sub>邊界</sub>/(f₀θ₀)</p>
+<p class="note">正 PV 異常對應氣旋式低壓（ψ &lt; 0）：其東側吹南風、西側吹北風。異常的垂直影響範圍由穿透深度 H<sub>R</sub> ~ f₀L/N 決定（L 為水平尺度）：窄異常影響淺、寬異常能「感受到」地面——試著塗一個高層窄 PV 與寬 PV 比較地面風。地面暖異常等價於邊界 PV 片，同樣誘發氣旋式環流（地面低壓）。Neumann 邊界下 ψ 僅定至常數，解以平均值為零固定。</p>
+</section>
+</main>
+<footer>
+<p>免責聲明：本網站為非營利教育用途之教學模型，採準地轉近似與簡化參數（常數 f₀、N），結果為示意之平衡場，不代表真實大氣分析或預報，亦不構成專業氣象建議。</p>
+</footer>
+<script>
+'use strict';
+/* ===== QG PV inversion on an x-z section =====
+   q' = psi_xx + (f0^2/N^2) psi_zz ;  v = psi_x ;  theta' = (f0*theta0/g) psi_z
+   Periodic in x, cell-centred in z, CG iterative solver. */
+var NX = 96, NZ = 48;
+var LX = 4000e3, H = 12e3;                       // domain m
+var DX = LX / NX, DZ = H / NZ;
+var THETA0 = 300, GRAV = 9.81, OMEGA = 7.2921e-5;
+var DEFAULTS = { latDeg: 45, N: 0.01, bc: 'neumann' };
+function withDefaults(params) {
+  var p = {}, k;
+  for (k in DEFAULTS) p[k] = DEFAULTS[k];
+  if (params) for (k in params) p[k] = params[k];
+  if (p.f0 == null) p.f0 = 2 * OMEGA * Math.sin(p.latDeg * Math.PI / 180);
+  return p;
+}
+function idx(i, j) { return j * NX + ((i % NX) + NX) % NX; }
+
+/* A psi = -(psi_xx + a psi_zz), homogeneous BC part (ghost points) */
+function applyOperator(psi, p) {
+  var a = Math.pow(p.f0 / p.N, 2);
+  var cx = 1 / (DX * DX), cz = a / (DZ * DZ);
+  var out = new Float64Array(NX * NZ);
+  for (var j = 0; j < NZ; j++) {
+    for (var i = 0; i < NX; i++) {
+      var c = psi[idx(i, j)];
+      var lapX = (psi[idx(i + 1, j)] - 2 * c + psi[idx(i - 1, j)]) * cx;
+      var up = j + 1 < NZ ? psi[idx(i, j + 1)] : (p.bc === 'dirichlet' ? -c : c);
+      var dn = j - 1 >= 0 ? psi[idx(i, j - 1)] : (p.bc === 'dirichlet' ? -c : c);
+      var lapZ = (up - 2 * c + dn) * cz;
+      out[idx(i, j)] = -(lapX + lapZ);
+    }
+  }
+  return out;
+}
+function buildRHS(q, thetaBot, thetaTop, p) {
+  var a = Math.pow(p.f0 / p.N, 2);
+  var rhs = new Float64Array(NX * NZ);
+  for (var n = 0; n < NX * NZ; n++) rhs[n] = -q[n];
+  if (p.bc === 'neumann') {
+    for (var i = 0; i < NX; i++) {
+      var bBot = GRAV * thetaBot[i] / (p.f0 * THETA0);   // dpsi/dz at surface
+      var bTop = GRAV * thetaTop[i] / (p.f0 * THETA0);
+      rhs[idx(i, 0)] -= a * bBot / DZ;
+      rhs[idx(i, NZ - 1)] += a * bTop / DZ;
+    }
+  }
+  return rhs;
+}
+function dot(u, v) { var s = 0; for (var i = 0; i < u.length; i++) s += u[i] * v[i]; return s; }
+function meanOf(u) { return dot(u, new Float64Array(u.length).fill(1)) / u.length; }
+
+function solvePV(q, thetaBot, thetaTop, params) {
+  var p = withDefaults(params);
+  var rhs = buildRHS(q, thetaBot, thetaTop, p);
+  var n = NX * NZ;
+  var x = new Float64Array(n);
+  var gaugeFix = p.bc === 'neumann';            // constant nullspace: pin mean=0
+  if (gaugeFix) { var m = meanOf(rhs); for (var i = 0; i < n; i++) rhs[i] -= m; }
+  var r = Float64Array.from(rhs);               // r = rhs - A x, x=0
+  var dir = Float64Array.from(r);
+  var rs = dot(r, r), rs0 = rs;
+  var iter = 0, maxIter = 3000;
+  if (rs0 === 0) return { psi: x, iterations: 0, residual: 0, params: p };
+  while (iter < maxIter) {
+    var Ad = applyOperator(dir, p);
+    var alpha = rs / dot(dir, Ad);
+    for (var k = 0; k < n; k++) { x[k] += alpha * dir[k]; r[k] -= alpha * Ad[k]; }
+    var rsNew = dot(r, r);
+    iter++;
+    if (Math.sqrt(rsNew / rs0) < 1e-11) { rs = rsNew; break; }
+    var beta = rsNew / rs;
+    for (var k2 = 0; k2 < n; k2++) dir[k2] = r[k2] + beta * dir[k2];
+    if (gaugeFix) { var md = meanOf(dir); for (var k3 = 0; k3 < n; k3++) dir[k3] -= md; }
+    rs = rsNew;
+  }
+  if (gaugeFix) { var mx = meanOf(x); for (var k4 = 0; k4 < n; k4++) x[k4] -= mx; }
+  return { psi: x, iterations: iter, residual: Math.sqrt(rs / rs0), params: p };
+}
+function deriveFields(psi, thetaBot, thetaTop, params) {
+  var p = withDefaults(params);
+  var v = new Float64Array(NX * NZ), theta = new Float64Array(NX * NZ);
+  var coef = p.f0 * THETA0 / GRAV;
+  for (var j = 0; j < NZ; j++) for (var i = 0; i < NX; i++) {
+    v[idx(i, j)] = (psi[idx(i + 1, j)] - psi[idx(i - 1, j)]) / (2 * DX);
+    var up, dn;
+    if (j + 1 < NZ) up = psi[idx(i, j + 1)];
+    else up = psi[idx(i, j)] + DZ * (p.bc === 'neumann' ? GRAV * thetaTop[i] / (p.f0 * THETA0) : -psi[idx(i, j)] / (DZ / 2));
+    if (j - 1 >= 0) dn = psi[idx(i, j - 1)];
+    else dn = psi[idx(i, j)] - DZ * (p.bc === 'neumann' ? GRAV * thetaBot[i] / (p.f0 * THETA0) : psi[idx(i, j)] / (DZ / 2));
+    theta[idx(i, j)] = coef * (up - dn) / (2 * DZ);
+  }
+  return { v: v, theta: theta };
+}
+function makeGaussian(cxKm, czKm, sxKm, szKm, amp) {   // amp in SI q units
+  var q = new Float64Array(NX * NZ);
+  for (var j = 0; j < NZ; j++) for (var i = 0; i < NX; i++) {
+    var xKm = (i + 0.5) * DX / 1000, zKm = (j + 0.5) * DZ / 1000;
+    var dxKm = Math.min(Math.abs(xKm - cxKm), 4000 - Math.abs(xKm - cxKm));
+    q[idx(i, j)] = amp * Math.exp(-0.5 * (Math.pow(dxKm / sxKm, 2) + Math.pow((zKm - czKm) / szKm, 2)));
+  }
+  return q;
+}
+function diagnostics(q, psi, fields, p) {
+  var psiMin = 1e99, psiMax = -1e99, vMax = 0, thMin = 1e99, thMax = -1e99, vSfcMax = 0;
+  for (var n = 0; n < NX * NZ; n++) {
+    psiMin = Math.min(psiMin, psi[n]); psiMax = Math.max(psiMax, psi[n]);
+    vMax = Math.max(vMax, Math.abs(fields.v[n]));
+    thMin = Math.min(thMin, fields.theta[n]); thMax = Math.max(thMax, fields.theta[n]);
+  }
+  for (var i = 0; i < NX; i++) vSfcMax = Math.max(vSfcMax, Math.abs(fields.v[idx(i, 0)]));
+  // PV centroid + horizontal scale -> Rossby penetration depth f0 L / N
+  var wSum = 0, xC = 0, zC = 0;
+  for (var j = 0; j < NZ; j++) for (var i2 = 0; i2 < NX; i2++) {
+    var w = Math.abs(q[idx(i2, j)]); wSum += w;
+    xC += w * (i2 + 0.5) * DX; zC += w * (j + 0.5) * DZ;
+  }
+  var Lscale = 0, rossbyDepth = 0, surfaceRatio = 0;
+  if (wSum > 0) {
+    xC /= wSum; zC /= wSum;
+    var varX = 0;
+    for (var j2 = 0; j2 < NZ; j2++) for (var i3 = 0; i3 < NX; i3++) {
+      var dx = (i3 + 0.5) * DX - xC;
+      dx = Math.min(Math.abs(dx), LX - Math.abs(dx));
+      varX += Math.abs(q[idx(i3, j2)]) * dx * dx;
+    }
+    Lscale = Math.sqrt(varX / wSum);
+    rossbyDepth = p.f0 * Lscale / p.N;
+    var iC = Math.floor(xC / DX) % NX, jC = Math.min(NZ - 1, Math.floor(zC / DZ));
+    var iFar = (iC + NX / 2) % NX;   // far-field reference removes gauge offset
+    var denom = psi[idx(iC, jC)] - psi[idx(iFar, jC)];
+    if (Math.abs(denom) > 0)
+      surfaceRatio = Math.abs(psi[idx(iC, 0)] - psi[idx(iFar, 0)]) / Math.abs(denom);
+  }
+  return {
+    psiMin: psiMin, psiMax: psiMax, vMax: vMax, vSfcMax: vSfcMax,
+    thetaMin: thMin, thetaMax: thMax,
+    pvCentroidKm: { x: xC / 1000, z: zC / 1000 },
+    LscaleKm: Lscale / 1000, rossbyDepthKm: rossbyDepth / 1000,
+    surfaceRatio: surfaceRatio
+  };
+}
+
+/* ===== UI ===== */
+var state = {
+  q: new Float64Array(NX * NZ),          // SI units s^-1
+  thetaBot: new Float64Array(NX),
+  thetaTop: new Float64Array(NX),
+  tool: 'pv+', field: 'psi', bc: 'neumann',
+  psi: null, fields: null, diag: null, solveInfo: null
+};
+function $(id) { return document.getElementById(id); }
+function readParams() {
+  return { latDeg: parseFloat($('in-lat').value), N: parseFloat($('in-N').value), bc: state.bc };
+}
+function solve() {
+  var p = readParams();
+  var res = solvePV(state.q, state.thetaBot, state.thetaTop, p);
+  state.psi = res.psi; state.solveInfo = res;
+  state.fields = deriveFields(res.psi, state.thetaBot, state.thetaTop, p);
+  state.diag = diagnostics(state.q, res.psi, state.fields, res.params);
+  draw(); renderStats(res);
+}
+function fmt(x, d) { return x.toFixed(d); }
+function renderStats(res) {
+  var d = state.diag;
+  var items = [
+    ['ψ 最小（低壓）', fmt(d.psiMin / 1e5, 2), '×10⁵ m²/s'],
+    ['ψ 最大（高壓）', fmt(d.psiMax / 1e5, 2), '×10⁵ m²/s'],
+    ['最大平衡風 |v|', fmt(d.vMax, 1), 'm/s'],
+    ['地面最大 |v|', fmt(d.vSfcMax, 1), 'm/s'],
+    ['θ′ 範圍', fmt(d.thetaMin, 1) + ' ~ ' + fmt(d.thetaMax, 1), 'K'],
+    ['PV 水平尺度 L', fmt(d.LscaleKm, 0), 'km'],
+    ['穿透深度 f₀L/N', fmt(d.rossbyDepthKm, 1), 'km'],
+    ['地面 ψ / 中心 ψ', fmt(d.surfaceRatio, 2), '']
+  ];
+  $('stats').innerHTML = items.map(function (it) {
+    return '<div class="stat"><div class="k">' + it[0] + '</div><div class="v">' + it[1] +
+      ' <span class="u">' + it[2] + '</span></div></div>';
+  }).join('');
+  $('solver-note').textContent = '共軛梯度迭代 ' + res.iterations + ' 次，相對殘差 ' +
+    res.residual.toExponential(1) + '；f₀ = ' + res.params.f0.toExponential(2) + ' s⁻¹。';
+}
+function ctx2d(id) {
+  var cv = $(id); if (!cv || !cv.getContext) return null;
+  try { return cv.getContext('2d'); } catch (e) { return null; }
+}
+function colorScale(t) {   // t in [-1,1], blue-white-red
+  t = Math.max(-1, Math.min(1, t));
+  var r, g, b;
+  if (t < 0) { r = 247 + t * (247 - 33); g = 247 + t * (247 - 102); b = 247 + t * (247 - 172); }
+  else { r = 247 - t * (247 - 178); g = 247 - t * (247 - 24); b = 247 - t * (247 - 43); }
+  return 'rgb(' + Math.round(r) + ',' + Math.round(g) + ',' + Math.round(b) + ')';
+}
+var FIELD_INFO = {
+  pv:    { label: 'PV 異常（10⁻⁵ s⁻¹）', get: function () { return state.q; }, scale: 1e5 },
+  psi:   { label: 'ψ（10⁵ m²/s）', get: function () { return state.psi; }, scale: 1e-5 },
+  v:     { label: 'v（m/s，南風為正）', get: function () { return state.fields.v; }, scale: 1 },
+  theta: { label: 'θ′（K）', get: function () { return state.fields.theta; }, scale: 1 }
+};
+function draw() {
+  var cv = $('cv'), c = ctx2d('cv'); if (!c || !state.psi) return;
+  var W = cv.width, Hh = cv.height, L = 46, R = 10, T = 10, B = 30;
+  var plotW = W - L - R, plotH = Hh - T - B;
+  c.clearRect(0, 0, W, Hh);
+  var info = FIELD_INFO[state.field], data = info.get();
+  var mx = 0;
+  for (var n = 0; n < data.length; n++) mx = Math.max(mx, Math.abs(data[n] * info.scale));
+  if (mx === 0) mx = 1;
+  var cw = plotW / NX, ch = plotH / NZ;
+  for (var j = 0; j < NZ; j++) for (var i = 0; i < NX; i++) {
+    c.fillStyle = colorScale(data[idx(i, j)] * info.scale / mx);
+    c.fillRect(L + i * cw, T + (NZ - 1 - j) * ch, Math.ceil(cw), Math.ceil(ch));
+  }
+  // boundary theta strips
+  function strip(theta, y) {
+    var tm = 0; theta.forEach(function (v) { tm = Math.max(tm, Math.abs(v)); });
+    if (tm === 0) return;
+    for (var i2 = 0; i2 < NX; i2++) {
+      c.fillStyle = colorScale(theta[i2] / Math.max(tm, 1));
+      c.fillRect(L + i2 * cw, y, Math.ceil(cw), 5);
+    }
+  }
+  strip(state.thetaTop, T - 6); strip(state.thetaBot, T + plotH + 1);
+  c.strokeStyle = '#2a4534'; c.strokeRect(L, T, plotW, plotH);
+  c.fillStyle = '#a7bfae'; c.font = '11px system-ui';
+  [0, 3, 6, 9, 12].forEach(function (z) {
+    var y = T + plotH * (1 - z / 12);
+    c.fillText(z + '', L - 20, y + 4);
+  });
+  c.fillText('z (km)', 4, T + 10);
+  [0, 1000, 2000, 3000, 4000].forEach(function (x) {
+    c.fillText(x + '', L + plotW * x / 4000 - 12, Hh - 12);
+  });
+  c.fillText('x (km)', W - 52, Hh - 12);
+  $('cbar-min').textContent = fmt(-mx, 2);
+  $('cbar-max').textContent = fmt(mx, 2);
+  $('cbar-label').textContent = info.label + '（上下色條：邊界 θ）';
+}
+/* painting */
+var painting = false;
+function paintAt(ev) {
+  var cv = $('cv'), rect = cv.getBoundingClientRect();
+  var L = 46, R = 10, T = 10, B = 30;
+  var px = (ev.clientX - rect.left) / rect.width * cv.width;
+  var py = (ev.clientY - rect.top) / rect.height * cv.height;
+  var fi = (px - L) / (cv.width - L - R) * NX;
+  var fj = NZ - 1 - (py - T) / (cv.height - T - B) * NZ;
+  var brush = parseFloat($('in-brush').value);
+  var strength = parseFloat($('in-strength').value);
+  var tool = state.tool;
+  var sign = tool.endsWith('-') ? -1 : 1;
+  if (tool.startsWith('pv') || tool === 'erase') {
+    var amp = tool === 'erase' ? 0 : sign * strength * 0.35e-5;
+    for (var j = Math.max(0, Math.floor(fj - brush)); j <= Math.min(NZ - 1, Math.ceil(fj + brush)); j++)
+      for (var di = -Math.ceil(brush); di <= Math.ceil(brush); di++) {
+        var i = Math.round(fi) + di;
+        var d2 = Math.pow(i - fi, 2) + Math.pow((j - fj) * 2.2, 2);  // z cells taller in km
+        var wgt = Math.exp(-d2 / (brush * brush / 2));
+        if (wgt < 0.01) continue;
+        var id = idx(i, j);
+        if (tool === 'erase') state.q[id] *= (1 - Math.min(1, wgt));
+        else state.q[id] += amp * wgt;
+      }
+  } else {
+    var arr = tool.startsWith('thb') ? state.thetaBot : state.thetaTop;
+    for (var di2 = -Math.ceil(brush); di2 <= Math.ceil(brush); di2++) {
+      var i2 = ((Math.round(fi) + di2) % NX + NX) % NX;
+      var wgt2 = Math.exp(-Math.pow(di2, 2) / (brush * brush / 2));
+      arr[i2] += sign * strength * 0.6 * wgt2;
+    }
+  }
+  solve();
+}
+var cvEl = $('cv');
+cvEl.addEventListener('pointerdown', function (ev) { painting = true; paintAt(ev); });
+cvEl.addEventListener('pointermove', function (ev) { if (painting) paintAt(ev); });
+window.addEventListener('pointerup', function () { painting = false; });
+/* tools / fields / bc / presets */
+function buttonGroup(containerId, attr, cb) {
+  var btns = $(containerId).querySelectorAll('button');
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () {
+      btns.forEach(function (x) { x.classList.remove('on'); });
+      b.classList.add('on'); cb(b.dataset[attr]);
+    });
+  });
+}
+buttonGroup('tools', 'tool', function (t) { state.tool = t; });
+buttonGroup('fields', 'field', function (f) { state.field = f; draw(); });
+$('bc-neumann').addEventListener('click', function () { setBC('neumann'); });
+$('bc-dirichlet').addEventListener('click', function () { setBC('dirichlet'); });
+function setBC(bc) {
+  state.bc = bc;
+  $('bc-neumann').classList.toggle('on', bc === 'neumann');
+  $('bc-dirichlet').classList.toggle('on', bc === 'dirichlet');
+  solve();
+}
+function clearAll() {
+  state.q.fill(0); state.thetaBot.fill(0); state.thetaTop.fill(0);
+}
+var PRESETS = {
+  upper: function () { clearAll(); state.q = makeGaussian(2000, 9, 450, 1.4, 4e-5); },
+  surface: function () {
+    clearAll();
+    for (var i = 0; i < NX; i++) {
+      var dxKm = Math.min(Math.abs((i + 0.5) * DX / 1000 - 2000), 4000 - Math.abs((i + 0.5) * DX / 1000 - 2000));
+      state.thetaBot[i] = 6 * Math.exp(-0.5 * Math.pow(dxKm / 500, 2));
+    }
+  },
+  dipole: function () {
+    clearAll();
+    var q1 = makeGaussian(2000, 9.5, 500, 1.3, 4e-5);
+    var q2 = makeGaussian(2000, 3, 500, 1.3, -3e-5);
+    for (var n = 0; n < NX * NZ; n++) state.q[n] = q1[n] + q2[n];
+  },
+  front: function () {
+    clearAll();
+    for (var j = 0; j < NZ; j++) for (var i = 0; i < NX; i++) {
+      var xKm = (i + 0.5) * DX / 1000, zKm = (j + 0.5) * DZ / 1000;
+      var centre = 2000 + (zKm - 6) * 130;              // tilted PV strip
+      var dxKm = Math.min(Math.abs(xKm - centre), 4000 - Math.abs(xKm - centre));
+      state.q[idx(i, j)] = 4.5e-5 * Math.exp(-0.5 * Math.pow(dxKm / 260, 2)) *
+        Math.exp(-0.5 * Math.pow((zKm - 6) / 3.4, 2));
+    }
+  },
+  clear: function () { clearAll(); }
+};
+Object.keys(PRESETS).forEach(function (k) {
+  $('preset-' + k).addEventListener('click', function () {
+    Object.keys(PRESETS).forEach(function (x) { $('preset-' + x).classList.toggle('on', x === k); });
+    PRESETS[k](); solve();
+  });
+});
+function syncLabels() {
+  $('v-brush').textContent = $('in-brush').value + ' 格';
+  $('v-strength').textContent = parseFloat($('in-strength').value).toFixed(1);
+  var lat = parseFloat($('in-lat').value);
+  $('v-lat').textContent = lat.toFixed(0) + '°（f₀=' +
+    (2 * OMEGA * Math.sin(lat * Math.PI / 180)).toExponential(1) + '）';
+  $('v-N').textContent = parseFloat($('in-N').value).toFixed(3) + ' s⁻¹';
+}
+['in-brush', 'in-strength'].forEach(function (id) { $(id).addEventListener('input', syncLabels); });
+['in-lat', 'in-N'].forEach(function (id) {
+  $(id).addEventListener('input', function () { syncLabels(); solve(); });
+});
+syncLabels();
+PRESETS.upper();
+solve();
+
+window.__app = {
+  NX: NX, NZ: NZ, DX: DX, DZ: DZ, LX: LX, H: H, DEFAULTS: DEFAULTS,
+  solvePV: solvePV, deriveFields: deriveFields, applyOperator: applyOperator,
+  buildRHS: buildRHS, makeGaussian: makeGaussian, diagnostics: diagnostics,
+  idx: idx, getState: function () { return state; }
+};
+</script>
+</body>
+</html>
